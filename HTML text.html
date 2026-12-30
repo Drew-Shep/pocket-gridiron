@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Pocket Gridiron</title>
+<meta name="claude:search" content="A small top-down American football video game. Pick a play, snap, throw to a receiver, steer the ball carrier and juke tacklers, then guess the computer's call on defense. Bright green field with orange and violet teams. Also called a mini football game, arcade football, or gridiron game. Works with touch or keyboard.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;800&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0d3b26;--ink:#fff;--us:#ff5a1f;--cpu:#5b3df0;--hi:#ffe14a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:600 18px/1.3 "Saira Condensed","Arial Narrow",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1100px;margin:auto;padding:12px 16px 20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<style>
+#top{display:grid;grid-template-columns:1fr auto 1fr;gap:6px;align-items:stretch}
+#top div{padding:6px 14px;display:flex;align-items:center;justify-content:space-between;font-size:20px}
+#top b{font-size:36px;line-height:1;font-weight:800}
+#a{background:#c93c08;border-radius:12px 0 0 0}#b{background:var(--cpu);border-radius:0 12px 0 0;flex-direction:row-reverse}
+#top #sit{background:#06150e;flex-direction:column;justify-content:center;font-size:16px;text-align:center}
+h1{font-size:16px;margin:0;font-weight:800}
+canvas{display:block;width:100%;height:min(58vh,560px);min-height:290px;background:#2c9150;touch-action:none;cursor:crosshair}
+#msg{background:#06150e;margin:0;padding:10px 14px;min-height:46px;font-size:20px;text-align:center}
+#btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px;padding:10px;background:#06150e;border-radius:0 0 12px 12px;min-height:80px}
+button{font:inherit;font-weight:800;font-size:20px;line-height:1.1;min-height:60px;border:0;border-radius:8px;background:#fff;color:#0b2417;cursor:pointer;touch-action:manipulation;padding:6px}
+button small{display:block;font-size:14px;font-weight:600}
+button:hover{background:var(--hi)}button:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+#help{font-size:16px;margin:12px 2px 0;color:#d5ecdf}
+@media(max-width:560px){#top{grid-template-columns:1fr 1fr}#top #sit{grid-column:1/-1;grid-row:2;width:100%}#top div{padding:6px 8px;font-size:16px}#top b{font-size:28px}}
+</style>
+<div id="top"><div id="a"><span>Comets</span><b id="sa">0</b></div><div id="sit"><h1>Pocket Gridiron</h1><span id="dn"></span></div><div id="b"><span>Rhinos</span><b id="sb">0</b></div></div>
+<canvas id="c" aria-label="Football field"></canvas>
+<p id="msg" aria-live="polite"></p>
+<div id="btns"></div>
+<p id="help">Throw: tap a receiver, or press 1, 2 or 3. Run: hold your finger or mouse where you want to go, or use the arrow keys. Juke: button or Space, once per play. Most points after 4 drives each wins.</p>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d'),R=(a,b)=>a+Math.random()*(b-a),FH=28;
+const D=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// S is the whole saved game; everything else is one play's animation
+let deadAt=0,slow=0,S,P=[],ball=null,live=false,mode='',play=null,tm=0,juke=0,juked=false,cam=0,ptr=null,keys={},last=0,W=48,acts=[];
+const fresh=()=>({us:0,cpu:0,drive:1,off:true,x:25,down:1,line:35,over:false});
+
+// Routes are [yards upfield, yards toward the middle] from each receiver's start
+const PLAYS=[
+ {n:'Slants',s:'quick pass',r:[[[3,0],[14,12]],[[3,0],[14,12]],[[9,-3],[22,-4]]]},
+ {n:'Go long',s:'deep pass',r:[[[45,0]],[[45,3]],[[10,0],[14,8]]]},
+ {n:'Curls',s:'safe pass',r:[[[10,0],[8,1]],[[13,0],[11,1]],[[5,0],[6,-6]]]},
+ {n:'Run',s:'handoff',run:true,r:[[[8,0]],[[8,0]],[[8,0]]]}];
+
+function line(){ // build both teams at the ball
+  const x=S.x,o=S.off?1:-1,A=S.off?'us':'cpu',B=S.off?'cpu':'us';
+  const mk=(t,r,dx,y,n)=>({t,r,x:x+dx*o,y,n,sx:x+dx*o,sy:y,lx:x+dx*o,ly:y,dir:o,w:0,ri:0,shed:r=='dl'?R(2.5,4.8):R(.5,1.1),f:t==A?o:-o});
+  P=[mk(A,'qb',-5,14,7),mk(A,'rb',-6,17,22),mk(A,'wr',-.6,3,1),mk(A,'wr',-.6,25,2),mk(A,'wr',-1,20.5,3),
+     mk(A,'ol',-1,11.8,64),mk(A,'ol',-1,14,55),mk(A,'ol',-1,16.2,71),
+     mk(B,'dl',1,11.6,90),mk(B,'dl',1,14,97),mk(B,'dl',1,16.4,94),
+     mk(B,'cb',5,3.5,21),mk(B,'cb',5,24.5,24),mk(B,'cb',4.5,20,29),mk(B,'lb',5,13,52),mk(B,'s',15,14,33)];
+  ball={x:P[0].x,y:14,h:0,by:P[0]};live=false;mode='';
+}
+function wrPath(p){const k=p.n-1,m=p.sy<14?1:-1;return play.r[k].map(([dx,dy])=>({x:p.sx+dx,y:clamp(p.sy+dy*m,1,27)}))}
+function go(p,x,y,sp,dt){const dx=x-p.x,dy=y-p.y,d=Math.hypot(dx,dy);if(d<.05)return;const s=Math.min(d,sp*dt);p.x+=dx/d*s;p.y+=dy/d*s;p.w+=s;if(Math.abs(dx)>.2)p.f=Math.sign(dx)}
+function runRoute(p,dt){const w=wrPath(p);if(p.ri>=w.length)return;const q=w[p.ri];go(p,q.x,q.y,7,dt);if(D(p,q)<.2)p.ri++}
+
+const say=t=>$('msg').textContent=t;
+function btns(a){acts=a;$('btns').innerHTML=a.map((b,i)=>`<button id="k${i}">${b[0]}${b[1]?`<small>${b[1]}</small>`:''}</button>`).join('');a.forEach((b,i)=>$('k'+i).onclick=e=>{e.currentTarget.blur();b[2]()})}
+function board(){
+  $('sa').textContent=S.us;$('sb').textContent=S.cpu;
+  const goal=S.off?100:0,left=Math.abs(S.line-S.x),y=S.x>50?100-S.x:S.x;
+  $('dn').textContent=S.over?'Final':`${['1st','2nd','3rd','4th'][S.down-1]} & ${S.line==goal?'goal':Math.max(1,Math.round(left))} · ball on ${Math.max(1,Math.round(y))} · drive ${S.drive}${S.drive>4?' OT':' of 4'}`;
+}
+function menu(){
+  board();line();
+  if(S.over){say(S.us>S.cpu?`You win ${S.us}–${S.cpu}!`:`You lose ${S.us}–${S.cpu}. Run it back?`);return btns([['New game','',()=>{S=fresh();menu()}]])}
+  if(S.off){
+    const b=PLAYS.map(p=>[p.n,p.s,()=>pick(p)]),d=Math.round(117-S.x);
+    if(S.down==4||S.x>65){if(d<=57)b.push(['Field goal',d+' yards',()=>{
+        if(Math.random()<fg(d)){S.us+=3;after("It's good! +3.",()=>turn(75))}else after('No good.',()=>turn(S.x))}]);
+      else b.push(['Punt','',()=>after('You punt it away.',()=>turn(Math.min(80,S.x+40)))])}
+    say('Your ball. Tap a play below, then tap Snap.');btns(b);
+  }else{say('On defense: guess what they will call.');btns([['Stuff the run','',()=>defend(0)],['Cover short','',()=>defend(1)],['Cover deep','',()=>defend(2)]])}
+}
+const fg=d=>clamp(1.32-d*.0155,.3,.97);
+function after(t,f){live=false;mode="dead";deadAt=performance.now();board();say(t);btns([['Continue','Space',()=>{f();menu()}]])}
+function turn(x){ // change possession, ball at x
+  if(!S.off){S.drive++;if(S.drive>4&&S.us!=S.cpu)S.over=true}
+  S.off=!S.off;S.x=clamp(x,1,99);S.down=1;S.line=S.off?Math.min(100,S.x+10):Math.max(0,S.x-10);
+}
+function pick(p){play=p;line();mode='pre';say(p.run?'You take the handoff. Follow your blockers.':'Dashed lines are the routes. Snap when ready.');btns([['Snap','Space',snap],['Change play','',menu]])}
+function snap(){
+  live=true;tm=0;slow=0;juke=0;juked=false;ptr=null;mode=play.run?'hand':'pass';
+  say(play.run?'Go!':'Find the open man!');
+  btns(play.run?[['Juke','Space',doJuke]]:[1,2,3].map(n=>['Throw '+n,'',()=>pass(n)]));
+}
+function doJuke(){if(live&&mode=='run'&&!juked){juked=true;juke=.6}}
+function pass(n){
+  if(!live||mode!='pass')return;const q=P[0];
+  if(q.x>S.x+.3)return say('Past the line. You have to run!');
+  const r=P.find(p=>p.r=='wr'&&p.n==n);let T=.3,c;
+  for(let k=0;k<4;k++){c={...r};for(let t=0;t<T;t+=.03)runRoute(c,.03);T=Math.max(.25,D(q,c)/23)}
+  ball={x:q.x,y:q.y,h:0,by:null,fx:q.x,fy:q.y,tx:c.x,ty:c.y,t:0,T,to:r};mode='air';btns([['Juke','Space',doJuke]]);
+}
+function land(){
+  const r=ball.to;if(r.x>109||r.y<.5||r.y>27.5)return end('Out of bounds. Incomplete.',S.x);
+  const d=Math.min(...P.filter(p=>p.t=='cpu').map(p=>D(p,r))),z=Math.random(),pi=d<1.1?.17:d<2?.05:0,pc=d<1.1?.42:d<2?.7:.95;
+  if(z<pi){const x=r.x;return after('Intercepted!',()=>turn(x>=100?80:x))}
+  if(z>pi+pc)return end(d<2?'Broken up!':'Dropped it.',S.x);
+  ball.by=r;ball.h=0;mode='run';slow=tm+.5;say('Caught! Run!');
+}
+function end(t,x){ // finish one of your plays
+  if(x>=100){S.us+=7;return after('Touchdown! +7',()=>turn(75))}
+  if(x<=0){S.cpu+=2;return after('Safety. Two points for them.',()=>turn(65))}
+  const gain=Math.round(x-S.x);
+  if(t=='')t=gain>0?`Gain of ${gain}.`:gain<0?`Loss of ${-gain}.`:'No gain.';
+  if(x>=S.line)after(t+' First down!',()=>{S.x=x;S.down=1;S.line=Math.min(100,x+10)});
+  else if(S.down==4)after(t+' Turnover on downs.',()=>turn(x));
+  else after(t,()=>{S.x=x;S.down++});
+}
+function defend(k){
+  const togo=S.x-S.line,z=Math.random(),c=togo>7?(z<.2?0:z<.6?1:2):togo<3?(z<.6?0:z<.9?1:2):(z<.38?0:z<.75?1:2),ok=k==c,q=Math.random();
+  let n=0,t;
+  if(c==0){n=Math.round(ok?R(-3,2):R(3,10));t='They run'}
+  else if(c==1){if(ok&&q<.14)t='INT';else if(q<(ok?.7:.15))t='Short pass, incomplete';else{n=Math.round(ok?R(1,4):R(5,13));t='Short pass'}}
+  else{if(ok&&q<.18)t='INT';else if(ok&&q<.4){n=-7;t='Coverage sack'}else if(q<(ok?.92:.45))t='Deep ball, incomplete';else{n=Math.round(R(15,38));t='Deep ball'}}
+  const pre=ok?'Good read! ':'';
+  if(t=='INT')return after(pre+'You picked it off!',()=>turn(S.x));
+  const x=Math.min(99,S.x-n);
+  if(x<=0){S.cpu+=7;return after(t+' for a touchdown.',()=>turn(25))}
+  t=pre+t+(n>0?` for ${n}.`:n<0&&!t.includes('sack')?` and lose ${-n}.`:'.');
+  if(x<=S.line)return after(t+' First down.',()=>{S.x=x;S.down=1;S.line=Math.max(0,x-10)});
+  if(S.down<3)return after(t,()=>{S.x=x;S.down++});
+  const d=Math.round(x+17); // 3rd down stop: they kick
+  if(d<=52){if(Math.random()<fg(d)){S.cpu+=3;return after(`${t} Their ${d}-yard field goal is good.`,()=>turn(25))}return after(`${t} They miss the field goal!`,()=>turn(x))}
+  after(t+' You force a punt!',()=>turn(Math.max(20,x-40)));
+}
+
+function step(dt){
+  tm+=dt;juke=Math.max(0,juke-dt);
+  const q=P[0];if(mode=='hand'&&tm>.45){ball.by=P[1];mode='run'}
+  const c=ball.by,def=P.filter(p=>p.t=='cpu'),off=P.filter(p=>p.t=='us');
+  // you
+  if(c&&mode!='hand'){
+    let dx=(keys.ArrowRight||keys.d?1:0)-(keys.ArrowLeft||keys.a?1:0),dy=(keys.ArrowDown||keys.s?1:0)-(keys.ArrowUp||keys.w?1:0);
+    if(!dx&&!dy&&ptr){dx=ptr.x+cam-c.x;dy=ptr.y-c.y;if(Math.hypot(dx,dy)<.5)dx=dy=0}
+    if(!dx&&!dy&&mode=='run')dx=1;
+    const m=Math.hypot(dx,dy);if(m)go(c,c.x+dx/m*9,c.y+dy/m*9,mode=='run'?(juke?9:tm<slow?5:7):5.2,dt);
+  }
+  if(mode=='hand')go(P[1],q.x+1,q.y+.8,6,dt);
+  const running=mode=='run'||(mode=='pass'&&q.x>S.x);
+  for(const p of off){if(p==c||p.r=='qb')continue;
+    if(p.r=='ol'){const e=def.filter(d=>d.r=='dl')[off.filter(o=>o.r=='ol').indexOf(p)],a=c||q,m=D(e,a)||1;go(p,e.x+(a.x-e.x)/m*.9,e.y+(a.y-e.y)/m*.9,4.6,dt)}
+    else if(p.r=='wr'&&!running&&mode!='hand')runRoute(p,dt);
+    else if(p.r=='wr'){const e=def.filter(d=>d.r=='cb')[p.n-1];go(p,e.x-.6,e.y,5.5,dt)}
+    else if(p.r=='rb'&&mode!='hand')go(p,q.x+2,q.y+2,4,dt);
+  }
+  for(const d of def){
+    let sp=running?(play.run?6.5:7.3):6.3,x,y;
+    const held=(d.r=='dl'||running)&&d.shed>0&&off.some(o=>o!=c&&o.r!='qb'&&D(o,d)<1.4);
+    d.held=held;if(held){d.shed-=dt*(play.run?.45:1);sp=play.run?.5:1}
+    if(mode=='air'&&D(d,{x:ball.tx,y:ball.ty})<8&&d.r!='dl'){x=ball.tx;y=ball.ty;sp=6}
+    else if(running||d.r=='dl'){const t=c||q,l=clamp(D(d,t)/8,0,1.2);x=t.x+(running?l*4:0);y=t.y;if(d.r=='dl')sp=Math.min(sp,running?5:4.8)}
+    else if(d.r=='cb'){const w=off.find(o=>o.r=='wr'&&o.n==[1,2,3][def.filter(e=>e.r=='cb').indexOf(d)]);w.lx+=(w.x-w.lx)*dt*3.2;w.ly+=(w.y-w.ly)*dt*3.2;x=Math.max(w.lx+.6,tm<.5?d.sx:0);y=w.ly;sp=6.6}
+    else if(d.r=='lb'){x=S.x+6;y=mode=='hand'?15:clamp(q.y,9,19)}
+    else{const f=off.filter(o=>o.r=='wr').sort((a,b)=>b.x-a.x)[0];x=Math.max(S.x+17,f.x+5);y=14+(f.y-14)*.6;sp=6.8}
+    if(play.run&&tm<1.3&&d.r!='dl')sp*=.25;
+    go(d,x,y,sp,dt);
+  }
+  if(mode=='air'){ball.t+=dt;const k=Math.min(1,ball.t/ball.T);ball.x=ball.fx+(ball.tx-ball.fx)*k;ball.y=ball.fy+(ball.ty-ball.fy)*k;ball.h=Math.sin(k*Math.PI)*ball.T*2.6;if(k==1)land();return}
+  ball.x=ball.by.x+.3;ball.y=ball.by.y+.25;
+  const h=ball.by;
+  if(h.x>=100)return end('',100);
+  if(h.y<.3||h.y>27.7||h.x<-9)return end('Out of bounds.',h.x);
+  if(!juke&&mode!='hand'&&def.some(d=>D(d,h)<(d.held?.4:.95)))end(h==q&&h.x<S.x?'Sacked!':'',h.x);
+}
+
+// drawing
+function man(p,k){
+  const x=(p.x-cam)*k,y=p.y*k,r=k*.78,us=p.t=='us',sw=Math.sin(p.w*2.6)*r*.55;
+  g.save();g.translate(x,y);g.fillStyle='#0003';g.beginPath();g.ellipse(r*.25,r*.45,r*1.1,r*.9,0,0,7);g.fill();
+  if(p==ball.by&&live){g.strokeStyle=juke?'#ffe14a':'#fff';g.lineWidth=k*.14;g.beginPath();g.arc(0,0,r*1.75,0,7);g.stroke();if(juke)g.rotate(juke*21)}
+  g.scale(p.f||1,1);
+  g.fillStyle='#fff';for(const s of[-1,1]){g.beginPath();g.ellipse(sw*s,r*.45*s,r*.55,r*.28,0,0,7);g.fill()}
+  g.fillStyle=us?'#ff5a1f':'#5b3df0';g.beginPath();g.ellipse(0,0,r*.62,r*1.15,0,0,7);g.fill();
+  g.fillStyle=us?'#ffd9c9':'#cfc6ff';for(const s of[-1,1]){g.beginPath();g.arc(r*.55-sw*s*.3,r*.95*s,r*.24,0,7);g.fill()}
+  g.fillStyle=us?'#c93c08':'#2f1a9e';g.beginPath();g.arc(r*.18,0,r*.6,0,7);g.fill();
+  g.fillStyle='#fff';g.fillRect(-r*.4,-r*.1,r*1.05,r*.2);g.strokeStyle='#e8e8e8';g.lineWidth=r*.12;g.beginPath();g.arc(r*.3,0,r*.62,-.8,.8);g.stroke();
+  g.restore();
+  if(us&&p.r=='wr'&&(mode=='pre'||mode=='pass')){g.fillStyle='#ffe14a';g.beginPath();g.arc(x,y-r*2.3,r*.95,0,7);g.fill();g.fillStyle='#0b2417';g.font=`800 ${r*1.5}px "Saira Condensed",sans-serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(p.n,x,y-r*2.25)}
+}
+function draw(){
+  const d=Math.min(2,devicePixelRatio||1),w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!=Math.round(w*d)||cv.height!=Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+  const k=h/FH;W=w/k;g.setTransform(d,0,0,d,0,0);
+  const X=v=>(v-cam)*k;
+  for(let i=-15;i<115;i+=5){g.fillStyle=(i/5)%2?'#2c9150':'#279048';g.fillStyle=(i/5)%2?'#2f9854':'#278a49';g.fillRect(X(i),0,5*k+1,h)}
+  g.fillStyle='#c93c08';g.fillRect(X(-10),0,10*k,h);g.fillStyle='#5b3df0';g.fillRect(X(100),0,10*k,h);
+  g.fillStyle='#0d3b26';g.fillRect(X(-40),0,30*k,h);g.fillRect(X(110),0,40*k,h);
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle='#fff';
+  for(const[x,t,a]of[[-5,'COMETS',-1],[105,'RHINOS',1]]){g.save();g.translate(X(x),h/2);g.rotate(a*Math.PI/2);g.font=`800 ${k*5}px "Saira Condensed",sans-serif`;g.fillText(t,0,0);g.restore()}
+  g.fillStyle='#ffffffb0';
+  for(let i=0;i<=100;i+=5)g.fillRect(X(i)-1,0,i%100?2:5,h);
+  for(let i=1;i<100;i++)for(const y of[.2,10,17.4,27])g.fillRect(X(i)-.5,y*k,1.5,.7*k);
+  g.font=`800 ${k*2.4}px "Saira Condensed",sans-serif`;
+  for(let i=10;i<100;i+=10)for(const y of[6.5,22])g.fillText(i>50?100-i:i,X(i),y*k);
+  if(!S.over){g.fillStyle='#2b6bff';g.fillRect(X(S.x)-2,0,4,h);if(S.line%100){g.fillStyle='#ffe14a';g.fillRect(X(S.line)-2,0,4,h)}}
+  if(mode=='pre'){g.strokeStyle='#ffe14a';g.lineWidth=3;g.setLineDash([9,7]);
+    for(const p of P)if(p.t=='us'&&p.r=='wr'&&!play.run){g.beginPath();g.moveTo(X(p.x),p.y*k);for(const q of wrPath(p))g.lineTo(X(q.x),q.y*k);g.stroke()}
+    g.setLineDash([])}
+  if(mode=='air'){g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(X(ball.tx),ball.ty*k,k*1.2,0,7);g.stroke()}
+  for(const p of[...P].sort((a,b)=>a.y-b.y))man(p,k);
+  const s=k*(.42+ball.h*.05);g.fillStyle='#7a3412';g.strokeStyle='#fff';g.lineWidth=1.5;g.beginPath();g.ellipse(X(ball.x),(ball.y-ball.h)*k,s*1.4,s*.85,0,0,7);g.fill();g.stroke();
+}
+function loop(t){
+  const dt=Math.min(.04,(t-last)/1000||0);last=t;
+  if(live)step(dt);
+  const f=live?ball.x:S.x,want=clamp(f-W*(S.off?.32:.68),-12,Math.max(-12,112-W));
+  cam+=(want-cam)*Math.min(1,dt*6);draw();requestAnimationFrame(loop);
+}
+
+// input
+const at=e=>{const b=cv.getBoundingClientRect(),k=b.height/FH;return{x:(e.clientX-b.left)/k,y:(e.clientY-b.top)/k}};
+cv.onpointerdown=e=>{
+  const p=at(e);try{cv.setPointerCapture(e.pointerId)}catch{}
+  if(live&&mode=='pass'){const w=P.filter(q=>q.r=='wr'&&q.t=='us').map(q=>[D(q,{x:p.x+cam,y:p.y}),q.n]).sort((a,b)=>a[0]-b[0])[0];if(w[0]<2.8)return pass(w[1])}
+  ptr=p};
+cv.onpointermove=e=>{if(ptr)ptr=at(e)};
+cv.onpointerup=cv.onpointercancel=()=>ptr=null;
+addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey)return;
+  const k=e.key.length==1?e.key.toLowerCase():e.key;keys[k]=true;
+  if(k.startsWith('Arrow')||k==' ')e.preventDefault();
+  if(e.repeat)return;
+  if(k==' '){if(live)doJuke();else if(mode=='pre'||(mode=="dead"&&performance.now()-deadAt>500))acts[0][2]()}
+  else if(+k>0&&+k<=acts.length)acts[k-1][2]()});
+addEventListener('keyup',e=>{keys[e.key.length==1?e.key.toLowerCase():e.key]=false});
+addEventListener('blur',()=>{keys={};ptr=null});
+
+const start=d=>{S=d&&d.S||fresh();menu();cam=S.x-14;requestAnimationFrame(loop)};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({S}));
+start(hot?.data); // start at once, then restore a saved game if one arrives
+try{hot?.ready?.(d=>{if(d?.S&&!live&&mode==''){S=d.S;menu()}})}catch{}
+}
+</script></body></html>
